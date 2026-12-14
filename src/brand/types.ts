@@ -57,8 +57,21 @@ export interface StyleSnapshot {
   stroke: string;
   /** Element has a direct, non-empty text node. */
   hasText: boolean;
-  /** Element is interactive (a/button/input/[role=button]); accent colors live here. */
+  /** Element is interactive, or inside one (a/button/input/[role=button]: a
+   * button's label span, a link's icon); accent colors live here. */
   interactive: boolean;
+  /** Which inline `<svg>` the element draws in (an index unique within one
+   * snapshot), or -1 outside any. An illustration's dozens of shapes are one
+   * drawing: its color counts once, not once per path. Absent in older captures. */
+  svgRoot?: number;
+  /** The nearest opaque background-color behind the element (its own or an
+   * ancestor's), or empty when nothing opaque is behind it (the page canvas).
+   * A link colored for a dark tile on a light page is that tile's color, not
+   * the page's. Absent in older captures. */
+  backdrop?: string;
+  /** Element sits in the page footer (<footer>, role=contentinfo): fine print
+   * that must not define the body size. Absent in older captures. */
+  inFooter?: boolean;
 }
 
 export type Mode = 'light' | 'dark';
@@ -190,6 +203,9 @@ export interface LogoAsset {
   /** Inline SVG markup, for vector logos. */
   svg?: string;
   alt?: string;
+  /** The mark's rendered colors (computed fill, stroke and text color of the SVG
+   * and its shapes), so a brand color set through CSS or `currentColor` is seen. */
+  colors?: string[];
 }
 
 /** Where a token came from: measured directly, or inferred/synthesized. */

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import type { StyleSnapshot } from './types.js';
 import { assembleBrand } from './index.js';
 import { extractColors, luminance, parseColor, mergePalette } from './color.js';
-import { radiusScale } from './scale.js';
+import { radiusScale, spacingScale, containerScale } from './scale.js';
 import { extractTypography } from './typography.js';
 
 test('scale: a fully-rounded pill radius normalizes to 9999, not a sentinel', () => {
@@ -19,6 +19,47 @@ test('scale: a fully-rounded pill radius normalizes to 9999, not a sentinel', ()
   assert.ok(radii.includes(8), 'real corner radius kept');
   assert.ok(radii.includes(9999), 'the pill normalizes to a 9999 full-round token');
   assert.ok(!radii.some((r) => r > 9999), 'the absurd sentinel is gone from the scale');
+});
+
+test('scale: a card radius used a fair amount survives a page full of small radii', () => {
+  const s: StyleSnapshot[] = [];
+  for (const r of [2, 4, 6, 8, 10, 12, 14]) for (let i = 0; i < 30; i++) s.push(snap({ radius: r }));
+  for (let i = 0; i < 40; i++) s.push(snap({ radius: 24 }));
+  const radii = radiusScale(s);
+  assert.ok(radii.includes(24), `24 kept: ${radii}`);
+  assert.ok(radii.length <= 8, 'still a short scale');
+});
+
+test('scale: large section spacing survives many small paddings', () => {
+  const s: StyleSnapshot[] = [];
+  for (const v of [4, 8, 12, 16, 20, 24, 32, 40, 48]) for (let i = 0; i < 20; i++) s.push(snap({ paddingTop: v }));
+  for (let i = 0; i < 40; i++) s.push(snap({ marginTop: 96 }));
+  assert.ok(spacingScale(s).includes(96), `96 kept: ${spacingScale(s)}`);
+});
+
+test('scale: wide page wrappers outweigh a grid of capped cards', () => {
+  const s: StyleSnapshot[] = [];
+  for (let i = 0; i < 30; i++) s.push(snap({ maxWidth: 400, width: 400 }));
+  for (let i = 0; i < 4; i++) s.push(snap({ maxWidth: 1200, width: 1200 }));
+  assert.ok(containerScale(s).includes(1200), `1200 kept: ${containerScale(s)}`);
+});
+
+test('typography: footer fine print does not set the body size', () => {
+  const s: StyleSnapshot[] = [];
+  for (let i = 0; i < 60; i++) s.push(snap({ hasText: true, fontSize: 12, area: 4000, inFooter: true }));
+  for (let i = 0; i < 12; i++) s.push(snap({ hasText: true, fontSize: 17, area: 3000, tag: 'p' }));
+  assert.equal(extractTypography(s).body.size, 17);
+});
+
+test('typography: a real heading is the display type, not big text in a mock-up', () => {
+  const s: StyleSnapshot[] = [];
+  for (let i = 0; i < 20; i++) s.push(snap({ hasText: true, fontSize: 16, area: 3000, tag: 'p' }));
+  for (let i = 0; i < 30; i++) s.push(snap({ hasText: true, fontSize: 32, area: 20000, fontFamily: 'SF Pro Text' }));
+  s.push(snap({ hasText: true, fontSize: 64, area: 30000, fontWeight: 600, tag: 'h1' }));
+  const t = extractTypography(s);
+  assert.equal(t.display.size, 64);
+  assert.equal(t.display.family, 'Inter');
+  assert.ok(t.scale.includes(64), `64 in the scale: ${t.scale}`);
 });
 
 test('brand: the accent stands off the background, never equals it', () => {
@@ -32,6 +73,48 @@ test('brand: the accent stands off the background, never equals it', () => {
   assert.equal(colors.background, '#1a2081', 'the indigo canvas is the background');
   assert.notEqual(colors.accent, colors.background, 'the accent is not the background');
   assert.equal(colors.accent, '#5865f2', 'the accent is the distinct button color');
+});
+
+test('brand: one giant chromatic section does not outweigh the color on every button', () => {
+  const s: StyleSnapshot[] = [snap({ background: 'rgb(255, 255, 255)', area: 4_000_000 })];
+  for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(20, 20, 20)', hasText: true, area: 500 }));
+  // A single tan hero band a megapixel across, against a gold used on many small controls.
+  s.push(snap({ background: 'rgb(197, 168, 146)', area: 1_000_000 }));
+  for (let i = 0; i < 12; i++) s.push(snap({ color: 'rgb(169, 126, 43)', interactive: true, hasText: true, area: 1200, tag: 'a' }));
+  const { colors } = extractColors(s);
+  assert.equal(colors.accent, '#a97e2b', 'the color on the controls, not the one big band');
+});
+
+test('brand: link colors set for a dark band do not speak for a light page', () => {
+  const s: StyleSnapshot[] = [snap({ background: 'rgb(255, 255, 255)', area: 4_000_000 })];
+  for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(29, 29, 31)', hasText: true, area: 500 }));
+  // Many light-blue footer links on a near-black footer, fewer blue links on white.
+  for (let i = 0; i < 25; i++) s.push(snap({ color: 'rgb(41, 151, 255)', interactive: true, hasText: true, area: 1500, tag: 'a', backdrop: 'rgb(22, 22, 23)' }));
+  for (let i = 0; i < 12; i++) s.push(snap({ color: 'rgb(0, 102, 204)', interactive: true, hasText: true, area: 1500, tag: 'a', backdrop: 'rgb(255, 255, 255)' }));
+  assert.equal(extractColors(s).colors.accent, '#0066cc', 'the link color on the page itself');
+});
+
+test('brand: an illustration counts once, not once per shape', () => {
+  const s: StyleSnapshot[] = [snap({ background: 'rgb(7, 8, 10)', area: 4_000_000 })];
+  for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(240, 240, 240)', hasText: true, area: 500 }));
+  // Forty blue shapes in one hero drawing, and a coral on links and a banner.
+  for (let i = 0; i < 40; i++) s.push(snap({ tag: 'path', fill: 'rgb(20, 60, 163)', area: 6000, svgRoot: 0 }));
+  for (let i = 0; i < 6; i++) s.push(snap({ color: 'rgb(255, 99, 99)', interactive: true, hasText: true, area: 900, tag: 'a' }));
+  s.push(snap({ background: 'rgb(255, 99, 99)', area: 22000 }));
+  const { colors } = extractColors(s);
+  assert.equal(colors.accent, '#ff6363', 'the coral the page uses, not the drawing');
+});
+
+test('brand: a chromatic logo color the page uses is the accent', () => {
+  const s: StyleSnapshot[] = [snap({ background: 'rgb(255, 255, 255)', area: 4_000_000 })];
+  for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(20, 20, 20)', hasText: true, area: 500 }));
+  for (let i = 0; i < 10; i++) s.push(snap({ background: 'rgb(37, 99, 235)', interactive: true, area: 2000, tag: 'button' }));
+  s.push(snap({ color: 'rgb(255, 99, 99)', interactive: true, hasText: true, area: 900, tag: 'a' }));
+  assert.equal(extractColors(s, [], ['rgb(255, 99, 99)']).colors.accent, '#2563eb', 'one stray use of the mark color is not enough');
+  for (let i = 0; i < 2; i++) s.push(snap({ color: 'rgb(255, 99, 99)', interactive: true, hasText: true, area: 900, tag: 'a' }));
+  assert.equal(extractColors(s).colors.accent, '#2563eb', 'without a logo, the most-used color');
+  assert.equal(extractColors(s, [], ['rgb(255, 99, 99)']).colors.accent, '#ff6363', 'with a coral mark, its coral');
+  assert.equal(extractColors(s, [], ['rgb(0, 0, 0)']).colors.accent, '#2563eb', 'a black mark says nothing');
 });
 
 test('brand: recovers a toggle-based dark mode that prefers-color-scheme misses', () => {

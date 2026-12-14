@@ -17,6 +17,32 @@ const MAX_ELEMENTS = 6000;
 export function snapshotStyles(page: Page): Promise<StyleSnapshot[]> {
   return page.evaluate((max) => {
     const out: StyleSnapshot[] = [];
+    // Each inline <svg>'s index, so its shapes can be told apart from another's.
+    const svgIds = new Map<Element, number>();
+    // The nearest opaque background-color at or above an element, memoized.
+    const backdrops = new Map<Element, string>();
+    const backdropOf = (el: Element | null): string => {
+      if (!el) return '';
+      const known = backdrops.get(el);
+      if (known !== undefined) return known;
+      const bg = getComputedStyle(el).backgroundColor;
+      const m = bg.match(/rgba?\(([^)]+)\)/);
+      const parts = m ? m[1].split(/[\s,/]+/).filter(Boolean) : [];
+      const alpha = parts.length >= 4 ? parseFloat(parts[3]) : parts.length === 3 ? 1 : 0;
+      const found = alpha >= 0.85 ? bg : backdropOf(el.parentElement);
+      backdrops.set(el, found);
+      return found;
+    };
+    const svgRootOf = (el: Element): number => {
+      const root = el.closest('svg');
+      if (!root) return -1;
+      let id = svgIds.get(root);
+      if (id === undefined) {
+        id = svgIds.size;
+        svgIds.set(root, id);
+      }
+      return id;
+    };
 
     const record = (el: Element): void => {
       const rect = el.getBoundingClientRect();
@@ -70,7 +96,10 @@ export function snapshotStyles(page: Page): Promise<StyleSnapshot[]> {
         fill: isSvg && cs.fill !== 'none' ? cs.fill : '',
         stroke: isSvg && cs.stroke !== 'none' ? cs.stroke : '',
         hasText,
-        interactive: tag === 'a' || tag === 'button' || tag === 'input' || el.getAttribute('role') === 'button',
+        interactive: el.closest('a, button, input, select, summary, [role="button"]') !== null,
+        svgRoot: isSvg ? svgRootOf(el) : -1,
+        backdrop: backdropOf(el),
+        inFooter: el.closest('footer, [role="contentinfo"]') !== null,
       });
     };
 
@@ -176,7 +205,14 @@ export function captureLogo(page: Page): Promise<LogoAsset | null> {
     // illustration, not a mark) rather than emit a partial one.
     if (svg && svg.outerHTML.length <= 40000) {
       const markup = svg.outerHTML;
-      return alt ? { kind: 'svg' as const, svg: markup, alt } : { kind: 'svg' as const, svg: markup };
+      // The colors it is drawn in, as rendered (fill="currentColor", CSS vars).
+      const colors = new Set<string>();
+      for (const part of [svg, ...Array.from(svg.querySelectorAll('*'))]) {
+        const cs = getComputedStyle(part);
+        for (const c of [cs.fill, cs.stroke]) if (c && c !== 'none' && !c.startsWith('url(')) colors.add(c);
+      }
+      const found = Array.from(colors).slice(0, 12);
+      return { kind: 'svg' as const, svg: markup, ...(alt ? { alt } : {}), ...(found.length ? { colors: found } : {}) };
     }
     const img = el.querySelector('img');
     if (img) {

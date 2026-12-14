@@ -48,7 +48,7 @@ capture options:
       --rationale <file>  merge an authored rationale.json (the Feel) into the model + report,
                           reconciled against this capture (see: understudy context)
       --passes <list>     comma-separated subset of: scroll,hover,click (default: all)
-      --window <ms>       capture window budget in ms (default: 8000)
+      --window <ms>       capture window budget in ms (default: 12000)
       --settle <ms>       settle delay between steps in ms (default: 350)
       --no-headless       run with a visible browser window
       --ignore-robots     capture even if robots.txt disallows it (default: respect robots.txt)
