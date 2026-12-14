@@ -84,6 +84,12 @@ export async function captureSite(options: CaptureOptions): Promise<SiteCapture>
     await page.goto(options.url, { waitUntil: 'load', timeout: Math.max(20000, windowMs) });
     await page.waitForTimeout(Math.max(settleMs, LOAD_SETTLE_MS)); // let load / on-enter motion run (tagged `load`)
 
+    // A redirect to another host or path (www.spotify.com lands on its web
+    // player) means the measurement is of the page it landed on, not the one
+    // asked for: say so, so nobody reads one for the other.
+    const landed = redirectedTo(options.url, page.url());
+    if (landed) limitations.push({ kind: 'other', detail: `redirected to ${landed}: this measures that page` });
+
     // Every pass runs, each inside its share of the window (what an earlier pass
     // leaves unused rolls forward), so a long scroll never starves hover and click.
     const end = Date.now() + windowMs;
@@ -288,4 +294,18 @@ async function setPass(page: Page, name: CapturePassName): Promise<void> {
     const store = (window as unknown as Record<string, any>).__UNDERSTUDY__;
     if (store) store.pass = n;
   }, name);
+}
+
+/** Where a capture landed, when a redirect took it to another host or path
+ * (a trailing slash or a query or hash change is not a redirect). */
+export function redirectedTo(asked: string, landed: string): string | null {
+  try {
+    const a = new URL(asked);
+    const b = new URL(landed);
+    const path = (u: URL): string => u.pathname.replace(/\/+$/, '') || '/';
+    if (a.host === b.host && path(a) === path(b)) return null;
+    return `${b.host}${path(b) === '/' ? '' : path(b)}`;
+  } catch {
+    return null;
+  }
 }

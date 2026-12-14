@@ -54,6 +54,17 @@ if (plugin) {
   if (!str(plugin.license)) warn(pluginPath, 'no `license`');
 }
 
+// --- Versions in step --------------------------------------------------------
+// The release workflow publishes package.json's version; the plugin manifests
+// must carry the same one, or an agent installs a plugin that says otherwise.
+const pkg = load('package.json');
+if (pkg) {
+  for (const path of [pluginPath, 'plugins/understudy/.codex-plugin/plugin.json']) {
+    const m = path === pluginPath ? plugin : load(path);
+    if (m && m.version !== pkg.version) err(path, `version ${m.version} does not match package.json's ${pkg.version}`);
+  }
+}
+
 // --- Claude Code marketplace manifest ---------------------------------------
 const marketPath = '.claude-plugin/marketplace.json';
 const market = load(marketPath);
