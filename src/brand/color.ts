@@ -175,7 +175,21 @@ export function saturation(c: Rgb): number {
   return l > 0.5 ? d / (2 - max - min) : d / (max + min);
 }
 
-export function extractColors(snapshots: StyleSnapshot[], extraGradients: string[] = []): ColorResult {
+/** The most area one element adds to an accent's count (a 200x120 button). */
+const ELEMENT_CAP = 24000;
+/** The most one inline <svg> adds for one of its colors, however many shapes. */
+const SVG_CAP = 8000;
+/** How near (CIE76) a page color must be to a logo color to be taken for it. */
+const LOGO_MATCH = 8;
+/** The least use, as a share of the most-used color's, a logo color needs on the page. */
+const LOGO_USE = 0.1;
+
+/**
+ * The palette roles from one color mode's snapshots. `logoColors` are the brand
+ * mark's rendered colors (LogoAsset.colors): a chromatic one the page uses is
+ * taken as the accent.
+ */
+export function extractColors(snapshots: StyleSnapshot[], extraGradients: string[] = [], logoColors: string[] = []): ColorResult {
   // Backgrounds by area (opaque only): the page canvas and its surfaces.
   const bgArea = weightedByKey();
   let totalBgArea = 0;
@@ -233,46 +247,50 @@ export function extractColors(snapshots: StyleSnapshot[], extraGradients: string
     .sort((a, b) => b.area - a.area)[0];
   const text2 = secondary?.hex ?? text1;
 
-  // Accent: the most-used genuinely chromatic color, strongly biased toward
-  // interactive elements (buttons, links) where brand color concentrates. Pale
+  // Accent: the brand color the page *uses*, counted by element so that frequency
+  // speaks louder than size. Each element adds at most ELEMENT_CAP of area: one
+  // giant chromatic section (a hero band, a promo card) is one use, not a
+  // landslide over the color on every button and link. Interactive elements (and
+  // everything inside them) weigh most; colored non-interactive text counts a
+  // little, since brands set eyebrows, labels and rules in their accent. Pale
   // tints near white have inflated HSL saturation, so we gate on absolute chroma
   // and a mid lightness band, not saturation alone.
   const accentWeight = weightedByKey();
+  const use = (raw: string, weight: number): void => {
+    const c = parseColor(raw);
+    if (!c || !isChromatic(c)) return;
+    const key = colorToken(c);
+    // Skip the browser default link/visited colors: unstyled links are not a
+    // brand choice, and they otherwise masquerade as the accent.
+    if (!DEFAULT_LINK_COLORS.has(key)) accentWeight.add(key, weight);
+  };
+  // An illustration is one drawing however many shapes it has: per <svg> and
+  // color, its shapes add up to at most SVG_CAP.
+  const svgUse = new Map<string, number>();
   for (const s of snapshots) {
-    for (const [raw, boost] of [
-      [s.color, s.interactive ? 4 : 0],
-      [s.background, s.interactive ? 3 : 1],
-    ] as const) {
-      if (boost === 0) continue;
-      const c = parseColor(raw);
-      if (!c || !isChromatic(c)) continue;
-      const key = colorToken(c);
-      // Skip the browser default link/visited colors: unstyled links are not a
-      // brand choice, and they otherwise masquerade as the accent.
-      if (!DEFAULT_LINK_COLORS.has(key)) accentWeight.add(key, s.area * boost);
-    }
+    const area = Math.min(s.area, ELEMENT_CAP);
+    if (s.interactive) use(s.color, area * 4);
+    else if (s.hasText) use(s.color, area);
+    use(s.background, area * (s.interactive ? 3 : 1));
     // Gradient backgrounds carry brand accent color for gradient-forward brands,
     // but cap the area so one giant hero cannot swamp solid button/link accents.
-    for (const c of gradientColors(s.backgroundImage)) {
-      const key = colorToken(c);
-      if (isChromatic(c) && !DEFAULT_LINK_COLORS.has(key)) accentWeight.add(key, Math.min(s.area, 3000) * 1.2);
-    }
+    for (const c of gradientColors(s.backgroundImage)) use(colorToken(c), Math.min(s.area, 3000) * 1.2);
     // Inline SVG fill/stroke: vector brand color (logos, icons, illustrations)
-    // that background/text color cannot see. High signal, area-capped.
+    // that background/text color cannot see.
     for (const raw of [s.fill, s.stroke]) {
       const c = parseColor(raw);
-      if (c && isChromatic(c) && !DEFAULT_LINK_COLORS.has(colorToken(c))) {
-        accentWeight.add(colorToken(c), Math.min(s.area, 4000) * 2);
-      }
+      if (!c || !isChromatic(c)) continue;
+      const slot = `${s.svgRoot ?? -1}|${colorToken(c)}`;
+      const was = svgUse.get(slot) ?? 0;
+      const add = (s.svgRoot ?? -1) < 0 ? Math.min(s.area, 4000) * 2 : Math.max(0, Math.min(was + Math.min(s.area, 4000) * 2, SVG_CAP) - was);
+      svgUse.set(slot, was + add);
+      if (add > 0) use(colorToken(c), add);
     }
   }
   // Reconstructed SVG / pseudo-element gradients: decorative brand color the
   // element walk cannot see (e.g. Stripe's wave backgrounds).
   for (const grad of extraGradients) {
-    for (const c of gradientColors(grad)) {
-      const key = colorToken(c);
-      if (isChromatic(c) && !DEFAULT_LINK_COLORS.has(key)) accentWeight.add(key, 2200);
-    }
+    for (const c of gradientColors(grad)) use(colorToken(c), 2200);
   }
   const accentRanked = mergePalette(accentWeight.ranked());
   // The accent must stand off the background. A large chromatic canvas (e.g.
@@ -284,7 +302,18 @@ export function extractColors(snapshots: StyleSnapshot[], extraGradients: string
     const c = parseColor(hex);
     return !!c && contrastRatio(luminance(composite(c, bgRgb)), bgLum) >= 1.25;
   };
-  const accent = (accentRanked.find((e) => standsOff(e.key)) ?? accentRanked[0])?.key ?? text1;
+  // A chromatic logo is the brand's own statement of its color: where the page
+  // uses one of the mark's colors, that is the accent (the most-used of them, for
+  // a many-colored mark), whatever outweighs it on this one page.
+  const marks = logoColors.map((raw) => parseColor(raw)).filter((c): c is Rgb => c !== null && c.a > 0.5 && isChromatic(c)).map(rgbToLab);
+  // Only a solid color the page really uses: a faint wash that happens to share
+  // a seasonal mark's hue is not the brand speaking.
+  const top = accentRanked[0]?.weight ?? 0;
+  const fromLogo = accentRanked.find((e) => {
+    const c = parseColor(e.key);
+    return !!c && c.a >= 0.9 && e.weight >= top * LOGO_USE && standsOff(e.key) && marks.some((m) => deltaE(m, rgbToLab(c)) < LOGO_MATCH);
+  });
+  const accent = (fromLogo ?? accentRanked.find((e) => standsOff(e.key)) ?? accentRanked[0])?.key ?? text1;
   const accents = accentRanked.filter((e) => e.key !== background).slice(0, 6).map((e) => e.key);
 
   // Border: a divider is a low-contrast line against the background. Filtering by

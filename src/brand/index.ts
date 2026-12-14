@@ -21,8 +21,8 @@ const BLACK: Rgb = { r: 0, g: 0, b: 0, a: 1 };
 const CHALLENGE = /just a moment|attention required|access denied|verify (you|your)|are you a (human|robot)|captcha|enable javascript|checking your browser/i;
 
 export function assembleBrand(input: BrandInput): BrandModel {
-  const lightColors = extractColors(input.light, input.extraGradients);
-  const darkColors = extractColors(input.dark, input.extraGradients);
+  const lightColors = extractColors(input.light, input.extraGradients, input.logo?.colors);
+  const darkColors = extractColors(input.dark, input.extraGradients, input.logo?.colors);
 
   // Primary mode from the site's un-forced background, when it is opaque. Many
   // sites leave body/html transparent (the browser paints white), so fall back
@@ -49,7 +49,7 @@ export function assembleBrand(input: BrandInput): BrandModel {
   } else if (input.toggled && input.toggled.length > 0) {
     // The site ignored prefers-color-scheme, but a manual theme toggle was clicked.
     // If it produced an opposite-luminance palette, that toggle IS the second mode.
-    const toggledColors = extractColors(input.toggled, input.extraGradients);
+    const toggledColors = extractColors(input.toggled, input.extraGradients, input.logo?.colors);
     const primaryLum = mode === 'dark' ? darkLum : lightLum;
     const toggledLum = luminance(parseColor(toggledColors.colors.background) ?? WHITE);
     const toggledMode: Mode = toggledLum < 0.4 ? 'dark' : 'light';

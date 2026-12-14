@@ -34,6 +34,39 @@ test('brand: the accent stands off the background, never equals it', () => {
   assert.equal(colors.accent, '#5865f2', 'the accent is the distinct button color');
 });
 
+test('brand: one giant chromatic section does not outweigh the color on every button', () => {
+  const s: StyleSnapshot[] = [snap({ background: 'rgb(255, 255, 255)', area: 4_000_000 })];
+  for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(20, 20, 20)', hasText: true, area: 500 }));
+  // A single tan hero band a megapixel across, against a gold used on many small controls.
+  s.push(snap({ background: 'rgb(197, 168, 146)', area: 1_000_000 }));
+  for (let i = 0; i < 12; i++) s.push(snap({ color: 'rgb(169, 126, 43)', interactive: true, hasText: true, area: 1200, tag: 'a' }));
+  const { colors } = extractColors(s);
+  assert.equal(colors.accent, '#a97e2b', 'the color on the controls, not the one big band');
+});
+
+test('brand: an illustration counts once, not once per shape', () => {
+  const s: StyleSnapshot[] = [snap({ background: 'rgb(7, 8, 10)', area: 4_000_000 })];
+  for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(240, 240, 240)', hasText: true, area: 500 }));
+  // Forty blue shapes in one hero drawing, and a coral on links and a banner.
+  for (let i = 0; i < 40; i++) s.push(snap({ tag: 'path', fill: 'rgb(20, 60, 163)', area: 6000, svgRoot: 0 }));
+  for (let i = 0; i < 6; i++) s.push(snap({ color: 'rgb(255, 99, 99)', interactive: true, hasText: true, area: 900, tag: 'a' }));
+  s.push(snap({ background: 'rgb(255, 99, 99)', area: 22000 }));
+  const { colors } = extractColors(s);
+  assert.equal(colors.accent, '#ff6363', 'the coral the page uses, not the drawing');
+});
+
+test('brand: a chromatic logo color the page uses is the accent', () => {
+  const s: StyleSnapshot[] = [snap({ background: 'rgb(255, 255, 255)', area: 4_000_000 })];
+  for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(20, 20, 20)', hasText: true, area: 500 }));
+  for (let i = 0; i < 10; i++) s.push(snap({ background: 'rgb(37, 99, 235)', interactive: true, area: 2000, tag: 'button' }));
+  s.push(snap({ color: 'rgb(255, 99, 99)', interactive: true, hasText: true, area: 900, tag: 'a' }));
+  assert.equal(extractColors(s, [], ['rgb(255, 99, 99)']).colors.accent, '#2563eb', 'one stray use of the mark color is not enough');
+  for (let i = 0; i < 2; i++) s.push(snap({ color: 'rgb(255, 99, 99)', interactive: true, hasText: true, area: 900, tag: 'a' }));
+  assert.equal(extractColors(s).colors.accent, '#2563eb', 'without a logo, the most-used color');
+  assert.equal(extractColors(s, [], ['rgb(255, 99, 99)']).colors.accent, '#ff6363', 'with a coral mark, its coral');
+  assert.equal(extractColors(s, [], ['rgb(0, 0, 0)']).colors.accent, '#2563eb', 'a black mark says nothing');
+});
+
 test('brand: recovers a toggle-based dark mode that prefers-color-scheme misses', () => {
   // A light site that ignores prefers-color-scheme (light emulation == dark
   // emulation), but a manual theme toggle produced a dark palette (input.toggled).
