@@ -38,6 +38,14 @@ export * from './model.js';
 /** Named canonical easing curves (spec vocabulary); a fitted curve borrows the
  * nearest name. A plain ease-out is closest to `standard`, a strong decelerate
  * to `entrance`, an accelerate-out to `exit`. */
+/** How much a page-declared curve counts against one fitted from samples. */
+const DECLARED_VOTE = 3;
+/** A fitted curve defines a token only with this many samples and this good a fit. */
+const MIN_FIT_SAMPLES = 8;
+const MAX_FIT_RESIDUAL = 0.06;
+/** Curves this close (control-point distance) count as the same curve in a vote. */
+const AGREE = 0.15;
+
 const EASING_ANCHORS: Record<string, BezierControl> = {
   standard: [0.4, 0, 0.2, 1],
   entrance: [0.16, 1, 0.3, 1],
@@ -255,7 +263,6 @@ function buildEasingTokens(fits: EventFit[]): {
 } {
   const easing: Record<string, EasingToken> = {};
   const nameByFit = new Map<EventFit, string>();
-  const bestResidual: Record<string, number> = {};
 
   // Springs first; distinct springs get soft/firm names by order of appearance.
   let springTier = 0;
@@ -269,17 +276,60 @@ function buildEasingTokens(fits: EventFit[]): {
     nameByFit.set(fit, name);
   }
 
-  // Only sane bezier fits define the curve vocabulary, and the lowest-residual
-  // fit wins each name, so one noisy motion cannot poison a token.
+  // Only sane bezier fits define the curve vocabulary. Each name takes the curve
+  // the page uses most (by vote, not by the single lowest residual, which a
+  // motion of three or four samples wins with any curve): a curve the page
+  // declared (CSS or WAAPI) counts DECLARED_VOTE, a fit from the samples counts
+  // 1 and only when it has the samples and the fit to be trusted. Ties go to the
+  // lower mean residual. This is what makes the tokens the same run to run.
+  const ballots = new Map<string, { control: BezierControl; weight: number; residual: number }[]>();
   for (const fit of fits) {
     if (fit.easing.kind !== 'bezier' || !isSaneEasing(fit.easing.control)) continue;
     const name = nearestEasingName(fit.easing.control);
-    if (easing[name] === undefined || fit.residual < bestResidual[name]) {
-      easing[name] = { kind: 'bezier', control: roundControl(fit.easing.control), provenance: 'measured' };
-      bestResidual[name] = fit.residual;
-    }
     nameByFit.set(fit, name);
+    // Ambient motion (loops, marquees, long intros) is linear or arbitrary by
+    // design and says nothing about the interaction curves. A fitted curve must
+    // also read as an easing: one that hugs 0 and jumps at the end (a stepped
+    // or late-starting sample run) fits its points and means nothing.
+    const mid = evalCubicBezier(fit.easing.control, 0.5);
+    const trusted =
+      fit.durationMs <= MAX_INTERACTION_MS &&
+      (fit.easingSource === 'declared' ||
+        (fit.event.samples.length >= MIN_FIT_SAMPLES && fit.residual <= MAX_FIT_RESIDUAL && mid >= 0.1 && mid <= 0.9));
+    if (!trusted) continue;
+    const list = ballots.get(name) ?? [];
+    list.push({ control: roundControl(fit.easing.control), weight: fit.easingSource === 'declared' ? DECLARED_VOTE : 1, residual: fit.residual });
+    ballots.set(name, list);
   }
+  for (const [name, list] of ballots) {
+    // Each curve's support: the votes of every curve within AGREE of it.
+    let best: { control: BezierControl; support: number; residual: number } | null = null;
+    for (const c of list) {
+      const near = list.filter((o) => controlDistance(o.control, c.control) <= AGREE);
+      const support = near.reduce((sum, o) => sum + o.weight, 0);
+      if (!best || support > best.support || (support === best.support && c.residual < best.residual)) {
+        best = { control: c.control, support, residual: c.residual };
+      }
+    }
+    // One fitted motion alone is an accident of this run; a token needs a
+    // declared curve or two fits that agree.
+    if (!best || best.support < 2) continue;
+    // Report the exact curve with the most votes in that neighborhood, so the
+    // page's declared curve stands for the fits that land beside it.
+    const center = best.control;
+    const exact = new Map<string, { control: BezierControl; weight: number }>();
+    for (const o of list) {
+      if (controlDistance(o.control, center) > AGREE) continue;
+      const key = o.control.join(',');
+      const e = exact.get(key) ?? { control: o.control, weight: 0 };
+      e.weight += o.weight;
+      exact.set(key, e);
+    }
+    const pick = [...exact.values()].sort((a, b) => b.weight - a.weight)[0];
+    easing[name] = { kind: 'bezier', control: pick.control, provenance: 'measured' };
+  }
+  // A fit whose name got no trusted curve falls back below like a noisy fit.
+  for (const [fit, name] of nameByFit) if (fit.easing.kind === 'bezier' && easing[name] === undefined) nameByFit.delete(fit);
 
   // A fallback so bezier fits too noisy to trust still resolve to a real named
   // curve rather than emitting a numerical artifact as an easing.

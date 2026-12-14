@@ -1,0 +1,98 @@
+# Release: publishes @amabush/understudy to npm when master carries a version npm
+# doesn't have, then tags it (vX.Y.Z) and cuts the GitHub Release. It never
+# versions: bump "version" in package.json (and the two plugin manifests, which CI
+# checks match) in a pull request, merge it, and this publishes.
+#
+# It runs after CI passes on a push to master, so everything CI checks gates the
+# one step that can't be taken back, and it publishes exactly the commit CI tested.
+#
+# Auth is npm trusted publishing (OIDC, id-token: write; provenance attached), no
+# stored token. One-time setup: register this workflow as the package's Trusted
+# Publisher, from a laptop logged in to npm:
+#   npm trust github @amabush/understudy --file release.yml --repo Amir-Abushanab/understudy --allow-publish
+# (or npmjs.com > the package > Settings > Trusted Publisher). Until then the
+# publish step fails with E404/ENEEDAUTH and nothing else happens.
+#
+# Re-running a failed run is safe: it publishes only if npm still lacks the
+# version, and it tags and releases whatever is on npm but not yet tagged.
+name: release
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [master]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # A passing CI run for a push to master of this repository (the branch filter
+    # alone would also match a fork's pull request from a branch named master).
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # the tag and the GitHub Release
+      id-token: write # npm trusted publishing (OIDC) and provenance
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - id: gate
+        name: Is this version on npm?
+        run: |
+          set -euo pipefail
+          name=$(jq -r .name package.json)
+          version=$(jq -r .version package.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if out=$(npm view "$name" versions --json --prefer-online 2>"$RUNNER_TEMP/npm-err"); then
+            if jq -e --arg v "$version" '(if type == "array" then . else [.] end) | index($v) != null' <<<"$out" >/dev/null; then
+              echo "::notice::$name@$version is already on npm: nothing to publish."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            cat "$RUNNER_TEMP/npm-err" >&2
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.gate.outputs.publish == 'true'
+        uses: pnpm/action-setup@v6
+      - if: steps.gate.outputs.publish == 'true'
+        uses: actions/setup-node@v7
+        with:
+          # npm trusted publishing needs npm 11.5.1 or later; Node 26 ships one.
+          node-version: 26
+          cache: pnpm
+      - if: steps.gate.outputs.publish == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.gate.outputs.publish == 'true'
+        run: pnpm build
+      - if: steps.gate.outputs.publish == 'true'
+        name: Publish
+        run: npm publish --provenance --access public
+
+      - if: steps.gate.outputs.tagged == 'false'
+        name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.gate.outputs.version }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" --target "$SHA" --title "v$VERSION" --generate-notes

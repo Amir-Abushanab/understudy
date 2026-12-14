@@ -167,6 +167,10 @@ async function main(): Promise<void> {
   const motionYaml = emitMotionYaml(model);
   const outputYaml = values['motion-only'] ? motionYaml : emitDesignModel(design);
 
+  for (const l of capture.motion.limitations ?? []) {
+    if (l.detail.startsWith('redirected to ')) console.error(`understudy: warning: ${url} ${l.detail}`);
+  }
+
   const modeNote = Object.keys(brand.colors).length > 1 ? 'light+dark' : brand.mode;
   console.error(
     `understudy: ${modeNote} brand from ${url} - ${brand.typography.families[0] ?? 'unknown'} type, ` +

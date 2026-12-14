@@ -20,6 +20,7 @@ import { recoverStagger } from './cluster.js';
 import { evalCubicBezier, fitCubicBezier } from './bezier.js';
 import { fitSpring, detectsOvershoot } from './spring.js';
 import { snap, quantizeScale, assignToken, STAGGER_ANCHORS } from './quantize.js';
+import { analyze } from './index.js';
 
 const GT = JSON.parse(readFileSync(resolve(process.cwd(), 'fixtures/ground-truth.json'), 'utf8'));
 
@@ -198,4 +199,19 @@ test('quantize: keeps the largest cluster when data is too thin for support', ()
 test('quantize: the fixture stagger 120 maps to the loose stagger anchor', () => {
   const scale = quantizeScale([120, 118, 122], STAGGER_ANCHORS);
   assert.equal(scale.scale.loose, 120);
+});
+
+test('easing: the curve the page declares most beats a thin fit with a tiny residual', () => {
+  const declared: [number, number, number, number] = [0.65, 0.05, 0.36, 1];
+  const events: MotionEvent[] = [];
+  // Six motions on the page's own declared curve.
+  for (let i = 0; i < 6; i++) {
+    events.push(makeEvent({ id: `d${i}`, startT: i * 400, declaredEasing: `cubic-bezier(${declared.join(', ')})`, declaredDuration: 320, samples: bezierSamples(declared, 320) }));
+  }
+  // One rAF motion of four samples near the same name: any curve fits four points.
+  events.push(makeEvent({ id: 'thin', startT: 5000, source: 'raf', samples: bezierSamples([0.6, 0.1, 0.3, 0.95], 64) }));
+  const model = analyze({ source: 'test', capturedAt: '2026-01-01T00:00:00Z', passes: ['scroll'], events, scrollSamples: [], rejected: 0, totalSamples: 100, limitations: [] } as never);
+  const curves = Object.values(model.primitives.easing).filter((e) => e.kind === 'bezier').map((e) => (e as { control: number[] }).control.join(','));
+  assert.ok(curves.includes(declared.join(',')), `the declared curve is a token: ${curves}`);
+  assert.ok(!curves.includes('0.6,0.1,0.3,0.95'), 'the thin fit is not');
 });
