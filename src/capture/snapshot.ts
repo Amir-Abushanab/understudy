@@ -19,6 +19,20 @@ export function snapshotStyles(page: Page): Promise<StyleSnapshot[]> {
     const out: StyleSnapshot[] = [];
     // Each inline <svg>'s index, so its shapes can be told apart from another's.
     const svgIds = new Map<Element, number>();
+    // The nearest opaque background-color at or above an element, memoized.
+    const backdrops = new Map<Element, string>();
+    const backdropOf = (el: Element | null): string => {
+      if (!el) return '';
+      const known = backdrops.get(el);
+      if (known !== undefined) return known;
+      const bg = getComputedStyle(el).backgroundColor;
+      const m = bg.match(/rgba?\(([^)]+)\)/);
+      const parts = m ? m[1].split(/[\s,/]+/).filter(Boolean) : [];
+      const alpha = parts.length >= 4 ? parseFloat(parts[3]) : parts.length === 3 ? 1 : 0;
+      const found = alpha >= 0.85 ? bg : backdropOf(el.parentElement);
+      backdrops.set(el, found);
+      return found;
+    };
     const svgRootOf = (el: Element): number => {
       const root = el.closest('svg');
       if (!root) return -1;
@@ -84,6 +98,7 @@ export function snapshotStyles(page: Page): Promise<StyleSnapshot[]> {
         hasText,
         interactive: el.closest('a, button, input, select, summary, [role="button"]') !== null,
         svgRoot: isSvg ? svgRootOf(el) : -1,
+        backdrop: backdropOf(el),
       });
     };
 

@@ -44,6 +44,15 @@ test('brand: one giant chromatic section does not outweigh the color on every bu
   assert.equal(colors.accent, '#a97e2b', 'the color on the controls, not the one big band');
 });
 
+test('brand: link colors set for a dark band do not speak for a light page', () => {
+  const s: StyleSnapshot[] = [snap({ background: 'rgb(255, 255, 255)', area: 4_000_000 })];
+  for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(29, 29, 31)', hasText: true, area: 500 }));
+  // Many light-blue footer links on a near-black footer, fewer blue links on white.
+  for (let i = 0; i < 25; i++) s.push(snap({ color: 'rgb(41, 151, 255)', interactive: true, hasText: true, area: 1500, tag: 'a', backdrop: 'rgb(22, 22, 23)' }));
+  for (let i = 0; i < 12; i++) s.push(snap({ color: 'rgb(0, 102, 204)', interactive: true, hasText: true, area: 1500, tag: 'a', backdrop: 'rgb(255, 255, 255)' }));
+  assert.equal(extractColors(s).colors.accent, '#0066cc', 'the link color on the page itself');
+});
+
 test('brand: an illustration counts once, not once per shape', () => {
   const s: StyleSnapshot[] = [snap({ background: 'rgb(7, 8, 10)', area: 4_000_000 })];
   for (let i = 0; i < 30; i++) s.push(snap({ color: 'rgb(240, 240, 240)', hasText: true, area: 500 }));

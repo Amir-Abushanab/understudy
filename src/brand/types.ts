@@ -64,6 +64,11 @@ export interface StyleSnapshot {
    * snapshot), or -1 outside any. An illustration's dozens of shapes are one
    * drawing: its color counts once, not once per path. Absent in older captures. */
   svgRoot?: number;
+  /** The nearest opaque background-color behind the element (its own or an
+   * ancestor's), or empty when nothing opaque is behind it (the page canvas).
+   * A link colored for a dark tile on a light page is that tile's color, not
+   * the page's. Absent in older captures. */
+  backdrop?: string;
 }
 
 export type Mode = 'light' | 'dark';

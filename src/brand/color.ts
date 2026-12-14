@@ -183,6 +183,8 @@ const SVG_CAP = 8000;
 const LOGO_MATCH = 8;
 /** The least use, as a share of the most-used color's, a logo color needs on the page. */
 const LOGO_USE = 0.1;
+/** What a text color counts for when it sits on a band of the other mode. */
+const OFF_PAGE = 0.15;
 
 /**
  * The palette roles from one color mode's snapshots. `logoColors` are the brand
@@ -250,11 +252,11 @@ export function extractColors(snapshots: StyleSnapshot[], extraGradients: string
   // Accent: the brand color the page *uses*, counted by element so that frequency
   // speaks louder than size. Each element adds at most ELEMENT_CAP of area: one
   // giant chromatic section (a hero band, a promo card) is one use, not a
-  // landslide over the color on every button and link. Interactive elements (and
-  // everything inside them) weigh most; colored non-interactive text counts a
-  // little, since brands set eyebrows, labels and rules in their accent. Pale
-  // tints near white have inflated HSL saturation, so we gate on absolute chroma
-  // and a mid lightness band, not saturation alone.
+  // landslide over the color on every button and link. Text inside links and
+  // buttons weighs most; other colored text counts a little, since brands set
+  // eyebrows, labels and rules in their accent. Pale tints near white have
+  // inflated HSL saturation, so we gate on absolute chroma and a mid lightness
+  // band, not saturation alone.
   const accentWeight = weightedByKey();
   const use = (raw: string, weight: number): void => {
     const c = parseColor(raw);
@@ -267,10 +269,17 @@ export function extractColors(snapshots: StyleSnapshot[], extraGradients: string
   // An illustration is one drawing however many shapes it has: per <svg> and
   // color, its shapes add up to at most SVG_CAP.
   const svgUse = new Map<string, number>();
+  // A text color set for a band of the other mode (light links in a dark tile on
+  // a light page, Apple's footer) is that band's accent, not the page's.
+  const onPage = (s: StyleSnapshot): number => {
+    const b = s.backdrop ? parseColor(s.backdrop) : null;
+    return b && b.a > 0.5 && (luminance(b) < 0.4) !== (mode === 'dark') ? OFF_PAGE : 1;
+  };
   for (const s of snapshots) {
     const area = Math.min(s.area, ELEMENT_CAP);
-    if (s.interactive) use(s.color, area * 4);
-    else if (s.hasText) use(s.color, area);
+    // Text color only where there is text: a picture inside a linked tile
+    // inherits the link's color without ever showing it.
+    if (s.hasText) use(s.color, area * (s.interactive ? 4 : 1) * onPage(s));
     use(s.background, area * (s.interactive ? 3 : 1));
     // Gradient backgrounds carry brand accent color for gradient-forward brands,
     // but cap the area so one giant hero cannot swamp solid button/link accents.
