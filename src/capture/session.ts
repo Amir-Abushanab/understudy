@@ -37,9 +37,14 @@ const DEFAULT_PASSES: CapturePassName[] = ['scroll', 'hover', 'click'];
  * for a second or more; this is why a plain capture needs no --settle tuning. */
 const LOAD_SETTLE_MS = 1200;
 
+/** The default capture window. Scroll, hover and click each get a share of it. */
+const DEFAULT_WINDOW_MS = 12000;
+/** Each pass's share of the window; time a pass leaves unused rolls forward. */
+const PASS_SHARE: Partial<Record<CapturePassName, number>> = { scroll: 0.45, hover: 0.35, click: 0.2 };
+
 export async function captureSite(options: CaptureOptions): Promise<SiteCapture> {
   const passes = options.passes ?? DEFAULT_PASSES;
-  const windowMs = options.windowMs ?? 8000;
+  const windowMs = options.windowMs ?? DEFAULT_WINDOW_MS;
   const settleMs = options.settleMs ?? 350;
   const headless = options.headless ?? true;
   const capturedAt = new Date().toISOString();
@@ -79,19 +84,43 @@ export async function captureSite(options: CaptureOptions): Promise<SiteCapture>
     await page.goto(options.url, { waitUntil: 'load', timeout: Math.max(20000, windowMs) });
     await page.waitForTimeout(Math.max(settleMs, LOAD_SETTLE_MS)); // let load / on-enter motion run (tagged `load`)
 
-    const t0 = Date.now();
-    for (const name of passes) {
-      if (Date.now() - t0 > windowMs) {
-        limitations.push({ kind: 'truncated-raf', detail: `capture window of ${windowMs}ms reached before the ${name} pass ran` });
-        break;
-      }
+    // Every pass runs, each inside its share of the window (what an earlier pass
+    // leaves unused rolls forward), so a long scroll never starves hover and click.
+    const end = Date.now() + windowMs;
+    // A token on this document: if it is gone after the passes, a click loaded
+    // another document (a URL compare would also trip on #hash or pushState).
+    await page.evaluate(() => ((window as unknown as Record<string, unknown>).__understudyDoc = true));
+    const sameDocument = (): Promise<boolean> =>
+      page.evaluate(() => (window as unknown as Record<string, unknown>).__understudyDoc === true).catch(() => false);
+    const readRaw = (): Promise<RawCaptureData | undefined> =>
+      page.evaluate(() => (window as unknown as Record<string, unknown>).__UNDERSTUDY__ as RawCaptureData | undefined).catch(() => undefined);
+    let saved: RawCaptureData | undefined;
+    for (let i = 0; i < passes.length; i++) {
+      const name = passes[i];
+      // Keep what is recorded so far before a click pass: a click that still
+      // navigates (a script setting location) tears the recording down.
+      if (name === 'click') saved = await readRaw();
+      const left = passes.slice(i).reduce((sum, p) => sum + (PASS_SHARE[p] ?? 0.25), 0);
+      const deadline = Date.now() + Math.max(0, end - Date.now()) * ((PASS_SHARE[name] ?? 0.25) / left);
       await setPass(page, name);
-      if (name === 'scroll') await runScrollPass(page, { settleMs, windowMs });
-      else if (name === 'hover') await runHoverPass(page, { settleMs, windowMs });
-      else if (name === 'click') await runClickPass(page, { settleMs, windowMs });
+      const opts = { settleMs, windowMs, deadline };
+      const result =
+        name === 'scroll' ? await runScrollPass(page, opts) : name === 'hover' ? await runHoverPass(page, opts) : name === 'click' ? await runClickPass(page, opts) : null;
+      if (result && result.done < result.planned) {
+        limitations.push({ kind: 'truncated-raf', detail: `the ${name} pass ran ${result.done} of ${result.planned} steps inside its share of the ${windowMs}ms capture window` });
+      }
     }
 
-    const raw = (await page.evaluate(() => (window as unknown as Record<string, unknown>).__UNDERSTUDY__)) as RawCaptureData;
+    // A click that navigated away leaves another page (or a fresh copy) behind:
+    // fall back to the motion recorded before the click pass, and load the
+    // target again so the style snapshots below measure the right page.
+    let raw = (await sameDocument()) ? await readRaw() : undefined;
+    if (!raw && saved) {
+      raw = saved;
+      limitations.push({ kind: 'truncated-raf', detail: 'a click navigated away; motion from the click pass was dropped and the page reloaded for the style snapshots' });
+      await page.goto(options.url, { waitUntil: 'load', timeout: Math.max(20000, windowMs) });
+      await page.waitForTimeout(Math.max(settleMs, LOAD_SETTLE_MS));
+    }
     if (!raw) throw new Error('instrumentation did not initialize; no data captured');
 
     // Brand snapshots in both color schemes. Motion is already frozen in `raw`,

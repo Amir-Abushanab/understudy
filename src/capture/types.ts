@@ -142,6 +142,15 @@ export interface PassOptions {
   settleMs: number;
   /** Capture window budget in ms; passes must not exceed it. */
   windowMs: number;
+  /** Epoch ms by which this pass must stop: its share of the window, so a slow
+   * scroll pass cannot leave hover and click no time at all. */
+  deadline: number;
+}
+
+/** How far a pass got: steps run of steps planned. */
+export interface PassResult {
+  done: number;
+  planned: number;
 }
 
 /** A full capture: the motion stream plus computed-style snapshots (one per color

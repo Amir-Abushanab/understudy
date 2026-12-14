@@ -69,6 +69,9 @@ export interface StyleSnapshot {
    * A link colored for a dark tile on a light page is that tile's color, not
    * the page's. Absent in older captures. */
   backdrop?: string;
+  /** Element sits in the page footer (<footer>, role=contentinfo): fine print
+   * that must not define the body size. Absent in older captures. */
+  inFooter?: boolean;
 }
 
 export type Mode = 'light' | 'dark';

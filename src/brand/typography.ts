@@ -17,17 +17,29 @@ export function extractTypography(snapshots: StyleSnapshot[], fontFaces: FontFac
   for (const s of text) famArea.set(s.fontFamily, (famArea.get(s.fontFamily) ?? 0) + s.area);
   const families = [...famArea.entries()].sort((a, b) => b[1] - a[1]).map(([f]) => f);
 
-  // Type size scale.
-  const scale = sizeScale(text.map((s) => s.fontSize));
-
-  // Body: the dominant style among ordinary copy (roughly 12 to 20px).
-  const bodyPool = text.filter((s) => s.fontSize >= 12 && s.fontSize <= 20);
+  // Body: the dominant style among ordinary copy (roughly 12 to 20px), outside
+  // the footer: a long legal footer in 12px otherwise outweighs the page's copy.
+  const copy = text.filter((s) => s.fontSize >= 12 && s.fontSize <= 20);
+  const mainCopy = copy.filter((s) => !s.inFooter);
+  const bodyPool = mainCopy.length >= 5 ? mainCopy : copy;
   const body = representativeRole(bodyPool.length > 0 ? bodyPool : text);
 
   // Display: the largest heading style that actually covers meaningful area.
+  // Real headings (h1 to h3) first: big text inside product mock-ups and
+  // screenshots otherwise passes for the brand's display type.
   const displayThreshold = Math.max(body.size * 1.5, 24);
   const displayPool = text.filter((s) => s.fontSize >= displayThreshold);
-  const display = representativeRole(displayPool.length > 0 ? displayPool : text, /* preferLargest */ true);
+  // A heading wins only when it is at least as large as the pool's pick (a site
+  // whose hero is a styled <div> keeps its big hero type).
+  const pooled = representativeRole(displayPool.length > 0 ? displayPool : text, /* preferLargest */ true);
+  const headed = displayPool.filter((s) => /^h[1-3]$/.test(s.tag));
+  const headline = headed.length > 0 ? representativeRole(headed, /* preferLargest */ true) : undefined;
+  const display = headline && headline.size >= pooled.size ? headline : pooled;
+
+  // Type size scale: sizes in common use, plus the heading and display sizes,
+  // which are rare by count but are the scale's top steps.
+  const headings = headingScale(snapshots);
+  const scale = sizeScale(text.map((s) => s.fontSize), [display.size, ...Object.values(headings).map((h) => h.size)]);
 
   // Mono: a monospace family if one is used.
   const monoPool = text.filter((s) => MONO_HINT.test(s.fontFamily));
@@ -51,7 +63,6 @@ export function extractTypography(snapshots: StyleSnapshot[], fontFaces: FontFac
   if (ratio) result.scaleRatio = ratio;
   if (mono) result.mono = mono;
   if (label) result.label = label;
-  const headings = headingScale(snapshots);
   if (Object.keys(headings).length > 0) result.headings = headings;
   return result;
 }
@@ -181,7 +192,7 @@ function headingScale(snapshots: StyleSnapshot[]): Record<string, { size: number
 }
 
 /** Cluster font sizes into an ascending, deduped scale (merging within 1px). */
-function sizeScale(sizes: number[]): number[] {
+function sizeScale(sizes: number[], always: number[] = []): number[] {
   const counts = new Map<number, number>();
   for (const s of sizes) {
     const r = Math.round(s);
@@ -191,10 +202,10 @@ function sizeScale(sizes: number[]): number[] {
   // Keep sizes used by at least 1% of text, then merge near-equal.
   const kept = [...counts.entries()]
     .filter(([, c]) => c / total >= 0.01)
-    .map(([size]) => size)
-    .sort((a, b) => a - b);
+    .map(([size]) => size);
+  const all = [...new Set([...kept, ...always.filter((v) => v > 0).map(Math.round)])].sort((a, b) => a - b);
   const merged: number[] = [];
-  for (const size of kept) {
+  for (const size of all) {
     if (merged.length === 0 || size - merged[merged.length - 1] > 1) merged.push(size);
   }
   return merged;

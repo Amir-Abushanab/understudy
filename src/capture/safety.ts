@@ -46,6 +46,16 @@ export function collectSafeTargets(page: Page, kind: 'hover' | 'click', max: num
       for (const el of Array.from(document.querySelectorAll(selector))) {
         if (out.length >= max) break;
         if (el.closest('form')) continue; // never touch anything inside a form
+        if (kind === 'click' && el.closest('a[href]')) {
+          // A button inside a link clicks the link: only a same-page anchor is safe.
+          const href = (el.closest('a[href]') as HTMLAnchorElement).href;
+          try {
+            const u = new URL(href, location.href);
+            if (u.pathname !== location.pathname || u.search !== location.search) continue;
+          } catch {
+            continue;
+          }
+        }
         const type = el.getAttribute('type');
         if (type === 'submit' || type === 'reset') continue;
         const text = (el.textContent || '').trim().slice(0, 60);

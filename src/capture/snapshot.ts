@@ -99,6 +99,7 @@ export function snapshotStyles(page: Page): Promise<StyleSnapshot[]> {
         interactive: el.closest('a, button, input, select, summary, [role="button"]') !== null,
         svgRoot: isSvg ? svgRootOf(el) : -1,
         backdrop: backdropOf(el),
+        inFooter: el.closest('footer, [role="contentinfo"]') !== null,
       });
     };
 

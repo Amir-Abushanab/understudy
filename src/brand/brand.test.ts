@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import type { StyleSnapshot } from './types.js';
 import { assembleBrand } from './index.js';
 import { extractColors, luminance, parseColor, mergePalette } from './color.js';
-import { radiusScale } from './scale.js';
+import { radiusScale, spacingScale, containerScale } from './scale.js';
 import { extractTypography } from './typography.js';
 
 test('scale: a fully-rounded pill radius normalizes to 9999, not a sentinel', () => {
@@ -19,6 +19,47 @@ test('scale: a fully-rounded pill radius normalizes to 9999, not a sentinel', ()
   assert.ok(radii.includes(8), 'real corner radius kept');
   assert.ok(radii.includes(9999), 'the pill normalizes to a 9999 full-round token');
   assert.ok(!radii.some((r) => r > 9999), 'the absurd sentinel is gone from the scale');
+});
+
+test('scale: a card radius used a fair amount survives a page full of small radii', () => {
+  const s: StyleSnapshot[] = [];
+  for (const r of [2, 4, 6, 8, 10, 12, 14]) for (let i = 0; i < 30; i++) s.push(snap({ radius: r }));
+  for (let i = 0; i < 40; i++) s.push(snap({ radius: 24 }));
+  const radii = radiusScale(s);
+  assert.ok(radii.includes(24), `24 kept: ${radii}`);
+  assert.ok(radii.length <= 8, 'still a short scale');
+});
+
+test('scale: large section spacing survives many small paddings', () => {
+  const s: StyleSnapshot[] = [];
+  for (const v of [4, 8, 12, 16, 20, 24, 32, 40, 48]) for (let i = 0; i < 20; i++) s.push(snap({ paddingTop: v }));
+  for (let i = 0; i < 40; i++) s.push(snap({ marginTop: 96 }));
+  assert.ok(spacingScale(s).includes(96), `96 kept: ${spacingScale(s)}`);
+});
+
+test('scale: wide page wrappers outweigh a grid of capped cards', () => {
+  const s: StyleSnapshot[] = [];
+  for (let i = 0; i < 30; i++) s.push(snap({ maxWidth: 400, width: 400 }));
+  for (let i = 0; i < 4; i++) s.push(snap({ maxWidth: 1200, width: 1200 }));
+  assert.ok(containerScale(s).includes(1200), `1200 kept: ${containerScale(s)}`);
+});
+
+test('typography: footer fine print does not set the body size', () => {
+  const s: StyleSnapshot[] = [];
+  for (let i = 0; i < 60; i++) s.push(snap({ hasText: true, fontSize: 12, area: 4000, inFooter: true }));
+  for (let i = 0; i < 12; i++) s.push(snap({ hasText: true, fontSize: 17, area: 3000, tag: 'p' }));
+  assert.equal(extractTypography(s).body.size, 17);
+});
+
+test('typography: a real heading is the display type, not big text in a mock-up', () => {
+  const s: StyleSnapshot[] = [];
+  for (let i = 0; i < 20; i++) s.push(snap({ hasText: true, fontSize: 16, area: 3000, tag: 'p' }));
+  for (let i = 0; i < 30; i++) s.push(snap({ hasText: true, fontSize: 32, area: 20000, fontFamily: 'SF Pro Text' }));
+  s.push(snap({ hasText: true, fontSize: 64, area: 30000, fontWeight: 600, tag: 'h1' }));
+  const t = extractTypography(s);
+  assert.equal(t.display.size, 64);
+  assert.equal(t.display.family, 'Inter');
+  assert.ok(t.scale.includes(64), `64 in the scale: ${t.scale}`);
 });
 
 test('brand: the accent stands off the background, never equals it', () => {
