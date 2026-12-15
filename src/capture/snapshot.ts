@@ -175,30 +175,74 @@ export function fontFiles(page: Page): Promise<string[]> {
 /** Find the brand mark: the home-linking header element containing an SVG or img. */
 export function captureLogo(page: Page): Promise<LogoAsset | null> {
   return page.evaluate(() => {
-    const links = Array.from(document.querySelectorAll('a'));
-    const candidates = links.filter((a) => {
+    // The site's name, as the page gives it, to recognise its own mark by: the
+    // og:site_name, else the host's own label (duckduckgo.com -> duckduckgo).
+    const host = location.hostname.replace(/^www\./, '');
+    const siteName = (
+      document.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || host.split('.')[0] || ''
+    ).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const shown = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return r.width >= 12 && r.height >= 12 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0;
+    };
+    /** A link's mark: its biggest visible svg or img, so a chevron or a badge
+     * beside the wordmark is not taken for it. */
+    const markOf = (a: HTMLAnchorElement) =>
+      Array.from(a.querySelectorAll('svg, img'))
+        .filter((el) => !el.parentElement?.closest('svg') && shown(el))
+        .map((el) => ({ el, area: el.getBoundingClientRect().width * el.getBoundingClientRect().height }))
+        .sort((x, y) => y.area - x.area)[0]?.el ?? null;
+
+    // Every visible link near the top of the page that holds a picture,
+    // scored on what marks a site's own logo: it links home on the same site,
+    // sits in the header, and says the site's name. A store badge, a flag or a
+    // language switcher can sit higher or further left, and links elsewhere or
+    // names something else (DuckDuckGo's "Download from Microsoft Store",
+    // Khan Academy's US flag, Signal's "Change Language").
+    const scored = Array.from(document.querySelectorAll('a')).flatMap((a) => {
       try {
-        const path = new URL(a.href).pathname;
-        // Logos link home, but not always to "/": "/home" is common (e.g. Vercel).
-        const home = a.href === location.origin || path === '/' || path === '/home';
-        // Also scan the href: a logo's link ("/home", "/logo") is a strong signal
-        // the aria-label/class alone can miss.
-        const named = /logo|brand|home/i.test(`${a.className} ${a.getAttribute('aria-label') || ''} ${a.getAttribute('href') || ''}`);
-        return (home || named) && (a.querySelector('svg') !== null || a.querySelector('img') !== null);
+        const mark = markOf(a);
+        if (!mark) return [];
+        const box = a.getBoundingClientRect();
+        if (box.top + window.scrollY > 320) return [];
+        const url = new URL(a.href);
+        const sameSite = url.hostname.replace(/^www\./, '') === host;
+        // Logos link home, but not always to "/": "/home" is common (Vercel),
+        // and so is a locale root ("/en/", "/us/", "/en-gb/").
+        const home = sameSite && (/^\/(home\/?)?$/i.test(url.pathname) || /^\/[a-z]{2}([-_][a-z]{2})?\/?$/i.test(url.pathname));
+        const words = [
+          a.className.toString(),
+          a.id,
+          a.getAttribute('aria-label') ?? '',
+          a.getAttribute('title') ?? '',
+          mark.getAttribute('class') ?? '',
+          mark.getAttribute('aria-label') ?? '',
+          mark.getAttribute('alt') ?? '',
+          mark.querySelector('title')?.textContent ?? '',
+          mark instanceof HTMLImageElement ? mark.src : '',
+        ].join(' ');
+        let score = 0;
+        if (home) score += 4;
+        if (!sameSite) score -= 4;
+        if (/logo|brand/i.test(words)) score += 2;
+        if (siteName.length > 2 && squash(words).includes(siteName)) score += 2;
+        if (a.closest('header, nav, [role="banner"]')) score += 1;
+        if (/badge|store|flag|language|locale|download|play\.google|apps\.apple/i.test(words + ' ' + a.href)) score -= 4;
+        return score >= 2 ? [{ a, score, top: box.top, left: box.left }] : [];
       } catch {
-        return false;
+        return [];
       }
     });
-    // Prefer the topmost, leftmost candidate (the header mark).
-    candidates.sort((a, b) => {
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      return ra.top - rb.top || ra.left - rb.left;
-    });
+    // The best scored; between equals, the topmost, leftmost (the header mark).
+    scored.sort((x, y) => y.score - x.score || x.top - y.top || x.left - y.left);
+    const candidates = scored.map((entry) => entry.a);
     const el = candidates[0];
     if (!el) return null;
 
-    const svg = el.querySelector('svg');
+    const mark = markOf(el);
+    const svg = mark instanceof SVGSVGElement ? mark : null;
     const alt = el.getAttribute('aria-label');
     // Keep the whole logo or none: truncating an SVG yields broken, invalid
     // markup that renders as a fragment. Skip an absurdly large SVG (an
@@ -214,7 +258,7 @@ export function captureLogo(page: Page): Promise<LogoAsset | null> {
       const found = Array.from(colors).slice(0, 12);
       return { kind: 'svg' as const, svg: markup, ...(alt ? { alt } : {}), ...(found.length ? { colors: found } : {}) };
     }
-    const img = el.querySelector('img');
+    const img = mark instanceof HTMLImageElement ? mark : null;
     if (img) {
       return img.alt ? { kind: 'img' as const, src: img.src, alt: img.alt } : { kind: 'img' as const, src: img.src };
     }

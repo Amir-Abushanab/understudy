@@ -240,6 +240,16 @@ test('brand: emits a single palette when the site ignores the scheme', () => {
   assert.deepEqual(Object.keys(brand.colors), ['light']);
 });
 
+test('brand: a single palette is named for its own ground, not the un-forced background', () => {
+  // The page paints html dark (an overscroll colour) and its content on white,
+  // the same whichever scheme is forced: one light palette, not a "dark" one.
+  const only = lightSite();
+  const brand = assembleBrand(input(only, only, 'rgb(34, 56, 41)'));
+  assert.equal(brand.mode, 'light');
+  assert.deepEqual(Object.keys(brand.colors), ['light']);
+  assert.equal(brand.colors.light?.background, '#ffffff');
+});
+
 test('color: mergePalette folds near-identical colors together', () => {
   const merged = mergePalette([
     { key: '#061b31', weight: 10 },
