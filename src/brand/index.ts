@@ -28,7 +28,7 @@ export function assembleBrand(input: BrandInput): BrandModel {
   // sites leave body/html transparent (the browser paints white), so fall back
   // to the forced-light snapshot's detected mode rather than reading black.
   const defaultRgb = parseColor(input.defaultBackground);
-  const mode: Mode =
+  let mode: Mode =
     defaultRgb && defaultRgb.a > 0.5 ? (luminance(defaultRgb) < 0.4 ? 'dark' : 'light') : lightColors.mode;
 
   const primarySnap = mode === 'dark' ? input.dark : input.light;
@@ -46,7 +46,14 @@ export function assembleBrand(input: BrandInput): BrandModel {
   if (themed) {
     colors.light = lightColors.colors; resultFor.light = lightColors;
     colors.dark = darkColors.colors; resultFor.dark = darkColors;
-  } else if (input.toggled && input.toggled.length > 0) {
+  } else {
+    // One palette, then, and it is named for what it is. The un-forced
+    // background can disagree with it: a page that paints html dark for the
+    // overscroll and sets its content on white (kiva.org) read as dark and
+    // emitted a white palette under `dark`.
+    mode = primaryColors.mode;
+  }
+  if (!themed && input.toggled && input.toggled.length > 0) {
     // The site ignored prefers-color-scheme, but a manual theme toggle was clicked.
     // If it produced an opposite-luminance palette, that toggle IS the second mode.
     const toggledColors = extractColors(input.toggled, input.extraGradients, input.logo?.colors);
